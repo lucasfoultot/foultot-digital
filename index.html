@@ -504,6 +504,52 @@ flex-shrink:0;
 
 /* SUBFOLDER CARD (regroupement dans un dossier) */
 
+/* Vignettes : image de couverture plus grande, bandeau texte affiné */
+.file-grid .file-thumb{
+height:auto;
+aspect-ratio:4/3;
+}
+.file-grid .file-meta{
+padding:6px 10px 7px;
+}
+.file-grid .file-meta .fd{
+margin-top:1px;
+font-size:10.5px;
+}
+.file-grid .add-tile{
+height:auto;
+min-height:130px;
+}
+
+/* Dossiers : l'image occupe toute la case, nom + nb de photos en surimpression */
+.subfolder-card{
+display:flex;
+flex-direction:column;
+}
+.subfolder-card .file-thumb{
+flex:1 1 auto;
+}
+.subfolder-card .file-meta{
+position:absolute;
+left:0;
+right:0;
+bottom:0;
+padding:22px 10px 8px;
+background:linear-gradient(to top, rgba(0,20,32,.82), rgba(0,20,32,0));
+pointer-events:none;
+}
+.subfolder-card .file-meta .fn,
+.subfolder-card .file-meta .fd{
+color:#fff;
+}
+.subfolder-card .file-meta .fd{
+opacity:.85;
+}
+.subfolder-card .file-meta .fn-input{
+pointer-events:auto;
+background:#fff;
+}
+
 .subfolder-card .file-thumb{
 background:linear-gradient(135deg, #3A5462, #002B41);
 }
@@ -3901,7 +3947,6 @@ function renderCategory(key){
     <div>${isCatalogCategory ? "Ajouter un catalogue (PDF)" : "Ajouter des fichiers"}</div>
   `;
   addTile.addEventListener("click", () => document.getElementById("fileInput").click());
-  grid.appendChild(addTile);
 
   subfolders.forEach(sf => {
     const cover = (sf.coverId && sf.files.find(f => f.id === sf.coverId)) ||
@@ -4037,6 +4082,8 @@ function renderCategory(key){
 
     grid.appendChild(card);
   });
+
+  grid.appendChild(addTile);
 
   grid.addEventListener("dragover", (e) => { e.preventDefault(); grid.classList.add("drag-over"); });
   grid.addEventListener("dragleave", () => grid.classList.remove("drag-over"));
