@@ -1006,6 +1006,18 @@ padding-top:4px;
 display:flex;
 }
 
+/* ---------- LISEUSE PLEIN ÉCRAN (fiches aide à la vente) ---------- */
+.reader-overlay{position:fixed;inset:0;background:#2b2f33;display:none;flex-direction:column;z-index:120;}
+.reader-overlay.show{display:flex;}
+.reader-topbar{display:flex;align-items:center;gap:10px;padding:8px 12px;background:#14232e;color:#fff;flex-shrink:0;}
+.reader-topbar .reader-title{flex:1;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.reader-topbar .reader-counter{font-size:13px;opacity:.85;white-space:nowrap;}
+.reader-btn{background:rgba(255,255,255,.12);color:#fff;border:none;width:38px;height:38px;border-radius:8px;font-size:20px;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center;}
+.reader-btn:hover{background:rgba(255,255,255,.24);}
+.reader-scroll{flex:1;overflow:auto;-webkit-overflow-scrolling:touch;}
+.reader-pages{width:100%;margin:0 auto;display:flex;flex-direction:column;align-items:center;gap:8px;padding:8px 0 40px;}
+.reader-pages img{width:100%;height:auto;display:block;background:#fff;box-shadow:0 2px 10px rgba(0,0,0,.35);}
+
 /* ---------- FLIPBOOK (CATALOGUES FEUILLETABLES) ---------- */
 
 .flipbook-overlay{
@@ -1434,6 +1446,17 @@ h1,h2,h3,.breadcrumb,.modal-title,.brand-name{font-family:var(--serif);font-weig
 <div id="hdState" class="hd-hint"></div>
 <button id="hdDownloadBtn">Tout télécharger maintenant</button>
 <div class="hd-hint">À faire en wifi, appli ouverte. L'écran reste allumé pendant le téléchargement : ne change pas d'appli avant 100 %.</div>
+</div>
+
+<div class="reader-overlay" id="readerOverlay">
+<div class="reader-topbar">
+<span class="reader-title" id="readerTitle"></span>
+<span class="reader-counter" id="readerCounter"></span>
+<button class="reader-btn" id="readerZoomOut" title="Zoom arrière">&minus;</button>
+<button class="reader-btn" id="readerZoomIn" title="Zoom avant">+</button>
+<button class="reader-btn" id="readerClose" title="Fermer">&times;</button>
+</div>
+<div class="reader-scroll" id="readerScroll"><div class="reader-pages" id="readerPages"></div></div>
 </div>
 
 <div class="flipbook-overlay" id="flipbookOverlay">
@@ -2129,11 +2152,11 @@ async function renderPdfPageCompressed(page, startScale){
     canvas.width = viewport.width;
     canvas.height = viewport.height;
     await page.render({canvasContext:canvas.getContext("2d"), viewport}).promise;
-    let quality = 0.7;
+    let quality = 0.88;
     for(let q = 0; q < 4; q++){
       const dataURL = canvas.toDataURL("image/jpeg", quality);
       if(dataURL.length <= FIRESTORE_DOC_SAFE_LIMIT) return dataURL;
-      quality -= 0.15;
+      quality -= 0.12;
     }
     scale *= 0.7;
   }
@@ -2151,7 +2174,9 @@ async function pdfFileToPages(file){
   const pages = [];
   for(let i = 1; i <= pdf.numPages; i++){
     const page = await pdf.getPage(i);
-    pages.push(await renderPdfPageCompressed(page, 1.4));
+    // Rendu net pour tablette : ~1800 px de large quelle que soit la taille du PDF
+    const baseWidth = page.getViewport({scale:1}).width;
+    pages.push(await renderPdfPageCompressed(page, Math.min(4, 1800 / baseWidth)));
   }
   return pages;
 }
@@ -2551,7 +2576,7 @@ function renderCategory(key){
     card.addEventListener("click", (e) => {
       if(e.target.closest(".kebab") || e.target.closest(".kebab-menu")) return;
       if(e.target.closest(".fn-input")) return;
-      if(isCatalog) openFlipbook(f);
+      if(isCatalog) openReader(f);
       else if(isImage) openLightbox(imageFiles, imageFiles.indexOf(f));
     });
 
@@ -2567,7 +2592,7 @@ function renderCategory(key){
     card.querySelector(".preview-item").addEventListener("click", (e) => {
       e.stopPropagation();
       menu.classList.remove("show");
-      if(isCatalog) openFlipbook(f);
+      if(isCatalog) openReader(f);
       else if(isImage) openLightbox(imageFiles, imageFiles.indexOf(f));
     });
 
@@ -2939,6 +2964,76 @@ function closeLightbox(){
   document.getElementById("lightbox").classList.remove("show");
 }
 
+/* ---------- LISEUSE PLEIN ÉCRAN (fiches aide à la vente) ----------
+   Pages en pleine largeur, lecture en défilant de haut en bas. */
+
+let readerZoom = 100;
+let readerObserver = null;
+
+async function openReader(file){
+  const overlay = document.getElementById("readerOverlay");
+  const pagesEl = document.getElementById("readerPages");
+  document.getElementById("readerTitle").textContent = file.name;
+  document.getElementById("readerCounter").textContent = "Chargement…";
+  pagesEl.innerHTML = "";
+  readerZoom = 100;
+  pagesEl.style.width = "100%";
+  document.getElementById("readerScroll").scrollTop = 0;
+  overlay.classList.add("show");
+  try{
+    if(overlay.requestFullscreen && !document.fullscreenElement) overlay.requestFullscreen().catch(() => {});
+  }catch(e){}
+
+  let pages;
+  try{
+    const snap = await getCatalogPageDocs(file);
+    pages = snap.docs.map(d => d.data()).sort((a,b) => a.pageIndex - b.pageIndex).map(p => p.dataURL);
+  }catch(err){
+    console.error(err);
+    showToast("Impossible de charger la fiche (connexion ?)");
+    closeReader();
+    return;
+  }
+  if(!pages.length){
+    showToast("Cette fiche est vide");
+    closeReader();
+    return;
+  }
+
+  const total = pages.length;
+  const counter = document.getElementById("readerCounter");
+  counter.textContent = "1 / " + total;
+  if(readerObserver) readerObserver.disconnect();
+  readerObserver = new IntersectionObserver((entries) => {
+    entries.forEach(en => { if(en.isIntersecting) counter.textContent = en.target.dataset.page + " / " + total; });
+  }, {root: document.getElementById("readerScroll"), rootMargin: "-45% 0px -45% 0px"});
+
+  pages.forEach((src, i) => {
+    const img = document.createElement("img");
+    img.src = src;
+    img.decoding = "async";
+    img.alt = file.name + " – page " + (i + 1);
+    img.dataset.page = i + 1;
+    pagesEl.appendChild(img);
+    readerObserver.observe(img);
+  });
+}
+
+function setReaderZoom(z){
+  const scroller = document.getElementById("readerScroll");
+  const ratio = scroller.scrollTop / Math.max(1, scroller.scrollHeight);
+  readerZoom = Math.min(300, Math.max(100, z));
+  document.getElementById("readerPages").style.width = readerZoom + "%";
+  scroller.scrollTop = ratio * scroller.scrollHeight;
+}
+
+function closeReader(){
+  document.getElementById("readerOverlay").classList.remove("show");
+  document.getElementById("readerPages").innerHTML = "";
+  if(readerObserver){ readerObserver.disconnect(); readerObserver = null; }
+  try{ if(document.fullscreenElement) document.exitFullscreen().catch(() => {}); }catch(e){}
+}
+
 /* ---------- FLIPBOOK (catalogues) ---------- */
 
 let flipPages = [];
@@ -3187,6 +3282,13 @@ document.getElementById("lightboxNext").addEventListener("click", (e) => {
   lightboxNext();
 });
 
+document.getElementById("readerClose").addEventListener("click", closeReader);
+document.getElementById("readerZoomIn").addEventListener("click", () => setReaderZoom(readerZoom + 50));
+document.getElementById("readerZoomOut").addEventListener("click", () => setReaderZoom(readerZoom - 50));
+document.addEventListener("fullscreenchange", () => {
+  if(!document.fullscreenElement && document.getElementById("readerOverlay").classList.contains("show")) closeReader();
+});
+
 document.getElementById("flipbookClose").addEventListener("click", closeFlipbook);
 document.getElementById("flipbookOverlay").addEventListener("click", (e) => {
   if(e.target.id === "flipbookOverlay") closeFlipbook();
@@ -3200,6 +3302,7 @@ document.getElementById("flipSlider").addEventListener("input", (e) => {
 });
 
 document.addEventListener("keydown", (e) => {
+  if(document.getElementById("readerOverlay").classList.contains("show") && e.key === "Escape") closeReader();
   if(document.getElementById("lightbox").classList.contains("show")){
     if(e.key === "Escape") closeLightbox();
     if(e.key === "ArrowLeft") lightboxPrev();

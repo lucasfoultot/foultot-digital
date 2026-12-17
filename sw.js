@@ -7,7 +7,7 @@
    locale). La nouvelle version est mise en cache même sur réseau lent.
 */
 
-const CACHE_NAME = "foultot-digital-shell-v5";
+const CACHE_NAME = "foultot-digital-shell-v6";
 const NAV_TIMEOUT_MS = 3000;
 const APP_SHELL = [
   "./",
